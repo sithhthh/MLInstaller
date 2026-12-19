@@ -22,6 +22,7 @@ import android.widget.TextView
 import rikka.shizuku.Shizuku
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 
 class MainActivity : Activity() {
 
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
         const val DATA = "/storage/emulated/0/Android/data"
         const val REQ_SHIZUKU = 100
         const val REQ_STORAGE = 1
+        const val BUF = 1 shl 20   // 1 MB buffer
     }
 
     private lateinit var btn: TextView
@@ -39,8 +41,9 @@ class MainActivity : Activity() {
 
     private var count = 0
     private val report = StringBuilder()
-    private val expected = mutableListOf<Pair<String, Long>>()
-    private lateinit var base: File
+    private var totalBytes = 0L
+    private var doneBytes = 0L
+    private var lastUi = 0L
 
     private val shizukuListener =
         Shizuku.OnRequestPermissionResultListener { code, result ->
@@ -215,52 +218,42 @@ class MainActivity : Activity() {
         if (busy) return
         busy = true
         setBtn("⏳\nកំពុងដំឡើង...", "#546E7A", "#37474F", false)
-        runOnUiThread { progress.visibility = View.VISIBLE }
+        runOnUiThread {
+            progress.isIndeterminate = true
+            progress.visibility = View.VISIBLE
+        }
         Thread { install() }.start()
     }
 
     // ---------------- install ----------------
 
     private fun install() {
-        var stage: File? = null
         try {
             count = 0
             report.clear()
-            expected.clear()
+            doneBytes = 0L
+            lastUi = 0L
+            val t0 = System.currentTimeMillis()
+
             if (assets.list(SRC).isNullOrEmpty()) throw IOException("រកមិនឃើញថត $SRC ក្នុងកម្មវិធី")
 
+            val files = ArrayList<String>()
+            listAssets(SRC, files)
+            var total = 0L
+            for (f in files) total += maxOf(assetSize(f), 0L)
+            totalBytes = total
+
             val useShizuku = shizukuAlive() && shizukuGranted()
-
-            if (useShizuku) {
-                val ext = getExternalFilesDir(null) ?: throw IOException("គ្មានទីផ្ទុកបណ្តោះអាសន្ន")
-                stage = File(ext, "stage")
-                stage.deleteRecursively()
-                base = stage
-                extract(SRC, File(stage, SRC))
-
-                say("កំពុងចម្លងចូល Android/data តាម Shizuku...")
-                val src = File(stage, SRC).absolutePath
-                val dst = "$DATA/$SRC"
-                val (code, out) = sh("mkdir -p '$dst' && cp -rf '$src/.' '$dst/'")
-                if (code != 0) throw IOException("Shizuku: $out")
-
-                // ផ្ទៀងផ្ទាត់ទំហំឯកសារក្នុងថតគោលដៅ
-                val (_, listing) = sh("find '$dst' -type f -exec stat -c '%s %n' {} +")
-                val sizes = HashMap<String, Long>()
-                for (line in listing.lines()) {
-                    val sp = line.indexOf(' ')
-                    if (sp > 0) line.substring(0, sp).toLongOrNull()?.let { sizes[line.substring(sp + 1)] = it }
-                }
-                for ((rel, size) in expected) {
-                    val got = sizes["$DATA/$rel"] ?: throw IOException("រកមិនឃើញ: $rel")
-                    if (got != size) throw IOException("ទំហំមិនត្រូវ: $rel ($got ≠ $size)")
-                }
-            } else {
-                base = File(DATA)
-                extract(SRC, File(DATA, SRC))
+            for (f in files) {
+                val target = "$DATA/$f"
+                val n = if (useShizuku) pushViaShizuku(f, target) else copyDirect(f, File(target))
+                count++
+                report.append("• ${f.substringAfterLast('/')}  ${n / 1024} KB\n")
             }
 
-            say("✅ ដំឡើងរួចរាល់ ($count ឯកសារ)\n$report\nបិទហ្គេមឲ្យអស់ រួចបើកឡើងវិញ")
+            val secs = (System.currentTimeMillis() - t0) / 1000.0
+            val t = String.format(Locale.US, "%.1f", secs)
+            say("✅ ដំឡើងរួចរាល់ ($count ឯកសារ) ក្នុង $t វិនាទី\n$report\nបិទហ្គេមឲ្យអស់ រួចបើកឡើងវិញ")
             setBtn("✔\nរួចរាល់", "#00E676", "#00B0FF", true)
         } catch (ex: Throwable) {
             val hint = if (!shizukuAlive())
@@ -269,7 +262,6 @@ class MainActivity : Activity() {
             say("❌ កំហុស\n${ex.message}$hint")
             setBtn("🔁\nព្យាយាមម្តងទៀត", "#FF5252", "#FF9100", true)
         } finally {
-            try { stage?.deleteRecursively() } catch (_: Throwable) {}
             busy = false
             runOnUiThread { progress.visibility = View.INVISIBLE }
         }
@@ -278,34 +270,101 @@ class MainActivity : Activity() {
     private fun isFile(path: String): Boolean =
         try { assets.open(path).close(); true } catch (e: IOException) { false }
 
-    /** ចម្លងថត/ឯកសារពី assets ទៅ out (ជាន់លើឯកសារចាស់) */
-    private fun extract(assetPath: String, out: File) {
-        val children = assets.list(assetPath) ?: emptyArray()
-        if (children.isEmpty() && isFile(assetPath)) {
-            out.parentFile?.let { if (!it.exists() && !it.mkdirs()) throw IOException("បង្កើតថតមិនបាន: ${it.path}") }
-            var n = 0L
-            assets.open(assetPath).use { input ->
-                out.outputStream().use { o -> n = input.copyTo(o) }
-            }
-            if (out.length() != n) throw IOException("ទំហំមិនត្រូវ: ${out.name} (${out.length()} ≠ $n)")
-            count++
-            expected.add(Pair(out.path.removePrefix(base.path + "/"), n))
-            report.append("• ${out.name}  ${n / 1024} KB\n")
-            say("កំពុងចម្លង  #$count\n${out.name}")
-        } else {
-            if (!out.exists() && !out.mkdirs()) throw IOException("បង្កើតថតមិនបាន: ${out.path}")
-            for (c in children) extract("$assetPath/$c", File(out, c))
-        }
+    /** បញ្ជីឯកសារទាំងអស់ក្នុង assets/path */
+    private fun listAssets(path: String, out: MutableList<String>) {
+        val children = assets.list(path) ?: emptyArray()
+        if (children.isEmpty() && isFile(path)) out.add(path)
+        else for (c in children) listAssets("$path/$c", out)
     }
 
-    /** រត់ពាក្យបញ្ជា shell តាម Shizuku */
-    private fun sh(cmd: String): Pair<Int, String> {
+    /** ទំហំឯកសារក្នុង assets (ដឹងបានលុះត្រាតែមិនបង្ហាប់) */
+    private fun assetSize(path: String): Long =
+        try { assets.openFd(path).use { it.length } } catch (e: IOException) { -1L }
+
+    /** បង្ហាញដំណើរការ (កំណត់ឲ្យ update ប្រហែល 8 ដងក្នុង 1 វិនាទី) */
+    private fun bump(n: Long, name: String) {
+        doneBytes += n
+        val now = System.currentTimeMillis()
+        if (now - lastUi < 120) return
+        lastUi = now
+        val pct = if (totalBytes > 0) (doneBytes * 100 / totalBytes).toInt().coerceIn(0, 100) else -1
+        runOnUiThread {
+            if (pct >= 0) {
+                progress.isIndeterminate = false
+                progress.max = 100
+                progress.progress = pct
+            }
+        }
+        say("កំពុងចម្លង $name\n${doneBytes / 1048576} MB" + if (pct >= 0) "  ($pct%)" else "")
+    }
+
+    /** វិធីផ្ទាល់ (Android 10 ចុះក្រោម ឬមានសិទ្ធិគ្រប់គ្រាន់) */
+    private fun copyDirect(assetPath: String, out: File): Long {
+        out.parentFile?.let {
+            if (!it.exists() && !it.mkdirs()) throw IOException("បង្កើតថតមិនបាន: ${it.path}")
+        }
+        var n = 0L
+        assets.open(assetPath).use { input ->
+            out.outputStream().use { o ->
+                val buf = ByteArray(BUF)
+                while (true) {
+                    val r = input.read(buf)
+                    if (r < 0) break
+                    o.write(buf, 0, r)
+                    n += r
+                    bump(r.toLong(), out.name)
+                }
+            }
+        }
+        if (out.length() != n) throw IOException("ទំហំមិនត្រូវ: ${out.name} (${out.length()} ≠ $n)")
+        return n
+    }
+
+    /** ផ្ញើទិន្នន័យពី assets ត្រង់ទៅ shell តាម pipe (មិនឆ្លងកាត់ថតបណ្តោះអាសន្ន) */
+    private fun pushViaShizuku(assetPath: String, target: String): Long {
+        val name = target.substringAfterLast('/')
+        val dir = target.substringBeforeLast('/')
+        val p = newProc("mkdir -p '$dir' && rm -f '$target' && cat > '$target'")
+        var n = 0L
+        var writeErr: IOException? = null
+        try {
+            assets.open(assetPath).use { input ->
+                p.outputStream.use { o ->
+                    val buf = ByteArray(BUF)
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r < 0) break
+                        o.write(buf, 0, r)
+                        n += r
+                        bump(r.toLong(), name)
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            writeErr = e
+        }
+        val err = p.errorStream.bufferedReader().readText().trim()
+        val code = p.waitFor()
+        if (code != 0 || writeErr != null) {
+            throw IOException("Shizuku: " + err.ifEmpty { writeErr?.message ?: "exit $code" })
+        }
+        val (_, sz) = sh("stat -c %s '$target'")
+        if (sz.trim().toLongOrNull() != n) throw IOException("ទំហំមិនត្រូវ: $name ($sz ≠ $n)")
+        return n
+    }
+
+    private fun newProc(cmd: String): Process {
         val m = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
             Array<String>::class.java, Array<String>::class.java, String::class.java
         )
         m.isAccessible = true
-        val p = m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+        return m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+    }
+
+    /** រត់ពាក្យបញ្ជា shell តាម Shizuku */
+    private fun sh(cmd: String): Pair<Int, String> {
+        val p = newProc(cmd)
         val out = p.inputStream.bufferedReader().readText()
         val err = p.errorStream.bufferedReader().readText()
         val code = p.waitFor()
