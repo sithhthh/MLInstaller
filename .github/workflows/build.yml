@@ -14,8 +14,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.5
-      - run: gradle assembleDebug
+          cache-disabled: true
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleDebug --stacktrace 2>&1 | tee build.log
+      - name: Show errors
+        if: failure()
+        shell: bash
+        run: |
+          msg=$(grep -E "^e: |What went wrong|Could not|Execution failed|error:|Manifest merger|minSdk" -A3 build.log | head -40 || true)
+          msg="${msg//'%'/'%25'}"
+          msg="${msg//$'\n'/'%0A'}"
+          echo "::error title=Gradle error::$msg"
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: ML-Installer-apk
           path: app/build/outputs/apk/debug/*.apk
