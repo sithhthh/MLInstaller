@@ -1,21 +1,19 @@
 ML Installer - Drone View
 =========================
 
-1. ដាក់ឯកសារម៉ូដរបស់អ្នកក្នុងថតនេះ (ពន្លាពី camera_1_5x.zip)៖
+រចនាសម្ព័ន្ធឯកសារម៉ូដ (ដាក់ក្នុង assets)៖
+  app/src/main/assets/com.mobile.legends/files/dragon2017/assets/Document/android/
+      Document.unity3d
+      _load_res.bytes
 
-   app/src/main/assets/com.mobile.legends/files/dragon2017/assets/Document/android/
-       Document.unity3d
-       _load_res.bytes
+Build៖
+  1. Push ទៅ GitHub (រួមទាំងថត .github)
+       cd ~/MLInstaller && git add -A && git commit -m "update" && git push
+  2. ផ្ទាំង Actions -> ទាញ artifact "ML-Installer-apk" -> ដំឡើង app-debug.apk
 
-2. Upload ទាំងអស់ (រួមទាំងថត .github) ទៅ GitHub។
-   ក្នុង Termux៖
-       cd ~/MLInstaller
-       git add -A
-       git commit -m "update"
-       git push
-
-3. GitHub Actions នឹង build APK ស្វ័យប្រវត្តិ (ផ្ទាំង Actions)
-   ទាញ artifact "ML-Installer-apk" រួចដំឡើង app-debug.apk
-
-4. បើកកម្មវិធី ចុច Drone View ជ្រើសថត Android/data (លើកដំបូង)។
-   បិទហ្គេមឲ្យអស់មុនចុច។
+ប្រើ៖
+  Android 11+ (រួមទាំង 13/14):
+    - ដំឡើង Shizuku ហើយ Start (Wireless debugging)
+    - បិទហ្គេមឲ្យអស់ -> បើកកម្មវិធី -> ចុច Drone View -> អនុញ្ញាត Shizuku
+  Android 10 ចុះក្រោម:
+    - ចុច Drone View -> អនុញ្ញាតសិទ្ធិឯកសារ

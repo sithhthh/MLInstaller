@@ -1,36 +1,65 @@
 package com.sithhth.installer
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
-import android.os.Bundle
-import android.provider.DocumentsContract
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.documentfile.provider.DocumentFile
+import rikka.shizuku.Shizuku
+import java.io.File
+import java.io.IOException
 
 class MainActivity : Activity() {
+
+    companion object {
+        const val SRC = "com.mobile.legends"
+        const val DATA = "/storage/emulated/0/Android/data"
+        const val REQ_SHIZUKU = 100
+        const val REQ_STORAGE = 1
+    }
+
     private lateinit var btn: TextView
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
     private var busy = false
 
-    private val prefs by lazy { getSharedPreferences("p", MODE_PRIVATE) }
+    private var count = 0
+    private val report = StringBuilder()
+    private val expected = mutableListOf<Pair<String, Long>>()
+    private lateinit var base: File
+
+    private val shizukuListener =
+        Shizuku.OnRequestPermissionResultListener { code, result ->
+            if (code == REQ_SHIZUKU) {
+                if (result == PackageManager.PERMISSION_GRANTED) startInstall()
+                else say("❌ មិនបានអនុញ្ញាត Shizuku")
+            }
+        }
+
+    // ---------------- UI ----------------
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun grad(c1: Int, c2: Int, r: Float = 0f, oval: Boolean = false,
-                     orient: GradientDrawable.Orientation = GradientDrawable.Orientation.TL_BR) =
-        GradientDrawable(orient, intArrayOf(c1, c2)).apply {
-            if (oval) shape = GradientDrawable.OVAL else cornerRadius = r
-        }
+    private fun grad(
+        c1: Int, c2: Int, r: Float = 0f, oval: Boolean = false,
+        orient: GradientDrawable.Orientation = GradientDrawable.Orientation.TL_BR
+    ) = GradientDrawable(orient, intArrayOf(c1, c2)).apply {
+        if (oval) shape = GradientDrawable.OVAL else cornerRadius = r
+    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -41,8 +70,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), dp(64), dp(24), dp(24))
-            background = grad(Color.parseColor("#0B1026"), Color.parseColor("#2A0F4F"),
-                orient = GradientDrawable.Orientation.TOP_BOTTOM)
+            background = grad(
+                Color.parseColor("#0B1026"), Color.parseColor("#2A0F4F"),
+                orient = GradientDrawable.Orientation.TOP_BOTTOM
+            )
         }
 
         root.addView(TextView(this).apply {
@@ -61,7 +92,6 @@ class MainActivity : Activity() {
             setPadding(0, dp(6), 0, dp(48))
         })
 
-        // ប៊ូតុងមូលធំ មានរង្វង់ពន្លឺ
         val glow = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -84,11 +114,10 @@ class MainActivity : Activity() {
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
-            visibility = android.view.View.INVISIBLE
+            visibility = View.INVISIBLE
         }
         root.addView(progress, LinearLayout.LayoutParams(dp(230), dp(8)).apply { topMargin = dp(28) })
 
-        // កាតបង្ហាញស្ថានភាព
         status = TextView(this).apply {
             textSize = 15f
             setTextColor(Color.parseColor("#E8EAF6"))
@@ -101,12 +130,23 @@ class MainActivity : Activity() {
             }
             text = "ត្រៀមខ្លួនរួចរាល់"
         }
-        root.addView(status, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(24) })
+        root.addView(
+            status,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(24) }
+        )
 
         setContentView(root)
+        try { Shizuku.addRequestPermissionResultListener(shizukuListener) } catch (_: Throwable) {}
     }
+
+    override fun onDestroy() {
+        try { Shizuku.removeRequestPermissionResultListener(shizukuListener) } catch (_: Throwable) {}
+        super.onDestroy()
+    }
+
+    private fun say(s: String) = runOnUiThread { status.text = s }
 
     private fun setBtn(label: String, c1: String, c2: String, enabled: Boolean) = runOnUiThread {
         btn.text = label
@@ -115,121 +155,160 @@ class MainActivity : Activity() {
         btn.alpha = if (enabled) 1f else 0.6f
     }
 
-    private fun savedDir(): Uri? {
-        val s = prefs.getString("dir", null) ?: return null
-        val u = Uri.parse(s)
-        val ok = contentResolver.persistedUriPermissions.any { it.uri == u && it.isWritePermission }
-        return if (ok) u else null
-    }
+    // ---------------- permissions / flow ----------------
+
+    private fun shizukuAlive(): Boolean =
+        try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+
+    private fun shizukuGranted(): Boolean =
+        try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
 
     private fun onTap() {
         if (busy) return
-        val u = savedDir()
-        if (u != null) startInstall(u) else pickFolder()
-    }
 
-    private fun pickFolder() {
-        say("📂 សូមជ្រើសថត Android/data រួចចុច «ប្រើថតនេះ»")
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or
-            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-        )
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            i.putExtra(
-                DocumentsContract.EXTRA_INITIAL_URI,
-                Uri.parse("content://com.android.externalstorage.documents/document/primary%3AAndroid%2Fdata")
-            )
+        // វិធី Shizuku: ដំណើរការលើ Android 11+ រួមទាំង Android 13/14
+        if (shizukuAlive()) {
+            if (shizukuGranted()) startInstall()
+            else {
+                say("🔑 សូមអនុញ្ញាត Shizuku ឲ្យកម្មវិធីនេះ")
+                try { Shizuku.requestPermission(REQ_SHIZUKU) } catch (ex: Throwable) {
+                    say("❌ ស្នើសុំសិទ្ធិ Shizuku មិនបាន: ${ex.message}")
+                }
+            }
+            return
         }
-        startActivityForResult(i, 2)
+
+        // វិធីផ្ទាល់: ត្រូវការសិទ្ធិចូលប្រើឯកសារទាំងអស់
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (!Environment.isExternalStorageManager()) {
+                say("📂 សូមបើក «Allow access to all files» រួចត្រឡប់មកវិញ ហើយចុចម្តងទៀត")
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+                return
+            }
+        } else if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
+            return
+        }
+        startInstall()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(r: Int, c: Int, d: Intent?) {
-        super.onActivityResult(r, c, d)
-        val uri = d?.data
-        if (r != 2 || c != RESULT_OK || uri == null) return
-        try {
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
-        } catch (_: Exception) {}
-        prefs.edit().putString("dir", uri.toString()).apply()
-        startInstall(uri)   // ដំណើរការភ្លាមក្រោយផ្តល់សិទ្ធិ
+    override fun onRequestPermissionsResult(rc: Int, p: Array<String>, r: IntArray) {
+        super.onRequestPermissionsResult(rc, p, r)
+        if (rc == REQ_STORAGE) {
+            if (r.isNotEmpty() && r[0] == PackageManager.PERMISSION_GRANTED) startInstall()
+            else say("❌ មិនបានអនុញ្ញាតចូលប្រើឯកសារ")
+        }
     }
 
-    private fun say(s: String) = runOnUiThread { status.text = s }
-
-    private fun startInstall(dir: Uri) {
+    private fun startInstall() {
+        if (busy) return
         busy = true
         setBtn("⏳\nកំពុងដំឡើង...", "#546E7A", "#37474F", false)
-        runOnUiThread { progress.visibility = android.view.View.VISIBLE }
-        Thread { install(dir) }.start()
+        runOnUiThread { progress.visibility = View.VISIBLE }
+        Thread { install() }.start()
     }
 
-    private var count = 0
-    private val report = StringBuilder()
+    // ---------------- install ----------------
 
-    private fun install(dir: Uri) {
+    private fun install() {
+        var stage: File? = null
         try {
             count = 0
             report.clear()
-            val root = DocumentFile.fromTreeUri(this, dir) ?: throw Exception("បើកថតមិនបាន")
-            if (assets.list(SRC).isNullOrEmpty()) throw Exception("រកមិនឃើញថត $SRC ក្នុងកម្មវិធី")
-            copyDir(SRC, root)   // ចម្លង com.mobile.legends ចូល Android/data
-            say("✅ ដំឡើងរួចរាល់ ($count ឯកសារ)\n${report}\nបិទហ្គេមឲ្យអស់ រួចបើកឡើងវិញ")
+            expected.clear()
+            if (assets.list(SRC).isNullOrEmpty()) throw IOException("រកមិនឃើញថត $SRC ក្នុងកម្មវិធី")
+
+            val useShizuku = shizukuAlive() && shizukuGranted()
+
+            if (useShizuku) {
+                val ext = getExternalFilesDir(null) ?: throw IOException("គ្មានទីផ្ទុកបណ្តោះអាសន្ន")
+                stage = File(ext, "stage")
+                stage.deleteRecursively()
+                base = stage
+                extract(SRC, File(stage, SRC))
+
+                say("កំពុងចម្លងចូល Android/data តាម Shizuku...")
+                val src = File(stage, SRC).absolutePath
+                val dst = "$DATA/$SRC"
+                val (code, out) = sh("mkdir -p '$dst' && cp -rf '$src/.' '$dst/'")
+                if (code != 0) throw IOException("Shizuku: $out")
+
+                // ផ្ទៀងផ្ទាត់ទំហំឯកសារក្នុងថតគោលដៅ
+                val (_, listing) = sh("find '$dst' -type f -exec stat -c '%s %n' {} +")
+                val sizes = HashMap<String, Long>()
+                for (line in listing.lines()) {
+                    val sp = line.indexOf(' ')
+                    if (sp > 0) line.substring(0, sp).toLongOrNull()?.let { sizes[line.substring(sp + 1)] = it }
+                }
+                for ((rel, size) in expected) {
+                    val got = sizes["$DATA/$rel"] ?: throw IOException("រកមិនឃើញ: $rel")
+                    if (got != size) throw IOException("ទំហំមិនត្រូវ: $rel ($got ≠ $size)")
+                }
+            } else {
+                base = File(DATA)
+                extract(SRC, File(DATA, SRC))
+            }
+
+            say("✅ ដំឡើងរួចរាល់ ($count ឯកសារ)\n$report\nបិទហ្គេមឲ្យអស់ រួចបើកឡើងវិញ")
             setBtn("✔\nរួចរាល់", "#00E676", "#00B0FF", true)
-        } catch (ex: Exception) {
-            prefs.edit().remove("dir").apply()
-            say("❌ កំហុស\n${ex.message}")
+        } catch (ex: Throwable) {
+            val hint = if (!shizukuAlive())
+                "\n\nAndroid 11+ មិនអនុញ្ញាតចូល Android/data ដោយផ្ទាល់ទេ។ សូមដំឡើង និងបើក Shizuku ជាមុន រួចចុចម្តងទៀត។"
+            else ""
+            say("❌ កំហុស\n${ex.message}$hint")
             setBtn("🔁\nព្យាយាមម្តងទៀត", "#FF5252", "#FF9100", true)
         } finally {
+            try { stage?.deleteRecursively() } catch (_: Throwable) {}
             busy = false
-            runOnUiThread { progress.visibility = android.view.View.INVISIBLE }
+            runOnUiThread { progress.visibility = View.INVISIBLE }
         }
     }
 
     private fun isFile(path: String): Boolean =
-        try { assets.open(path).close(); true } catch (e: java.io.IOException) { false }
+        try { assets.open(path).close(); true } catch (e: IOException) { false }
 
-    private fun copyDir(assetPath: String, parent: DocumentFile) {
-        val name = assetPath.substringAfterLast('/')
-        val dest = parent.findFile(name) ?: parent.createDirectory(name)
-            ?: throw Exception("បង្កើតថតមិនបាន: $name")
-        for (child in assets.list(assetPath) ?: emptyArray()) {
-            val cp = "$assetPath/$child"
-            if (isFile(cp)) copyFile(cp, child, dest) else copyDir(cp, dest)
+    /** ចម្លងថត/ឯកសារពី assets ទៅ out (ជាន់លើឯកសារចាស់) */
+    private fun extract(assetPath: String, out: File) {
+        val children = assets.list(assetPath) ?: emptyArray()
+        if (children.isEmpty() && isFile(assetPath)) {
+            out.parentFile?.let { if (!it.exists() && !it.mkdirs()) throw IOException("បង្កើតថតមិនបាន: ${it.path}") }
+            var n = 0L
+            assets.open(assetPath).use { input ->
+                out.outputStream().use { o -> n = input.copyTo(o) }
+            }
+            if (out.length() != n) throw IOException("ទំហំមិនត្រូវ: ${out.name} (${out.length()} ≠ $n)")
+            count++
+            expected.add(Pair(out.path.removePrefix(base.path + "/"), n))
+            report.append("• ${out.name}  ${n / 1024} KB\n")
+            say("កំពុងចម្លង  #$count\n${out.name}")
+        } else {
+            if (!out.exists() && !out.mkdirs()) throw IOException("បង្កើតថតមិនបាន: ${out.path}")
+            for (c in children) extract("$assetPath/$c", File(out, c))
         }
     }
 
-    private fun copyFile(assetPath: String, name: String, dest: DocumentFile) {
-        val existing = dest.findFile(name)
-        var f: DocumentFile = existing
-            ?: dest.createFile("application/octet-stream", name)
-            ?: throw Exception("បង្កើតឯកសារមិនបាន: $name")
-        var n = 0L
-        try {
-            // "wt" = សរសេរជាន់ឯកសារចាស់ មិនបង្កើតឯកសារស្ទួន
-            assets.open(assetPath).use { input ->
-                contentResolver.openOutputStream(f.uri, "wt")!!.use { out -> n = input.copyTo(out) }
-            }
-        } catch (ex: Exception) {
-            if (existing == null) throw ex
-            existing.delete()
-            f = dest.createFile("application/octet-stream", name)
-                ?: throw Exception("បង្កើតឯកសារមិនបាន: $name")
-            assets.open(assetPath).use { input ->
-                contentResolver.openOutputStream(f.uri)!!.use { out -> n = input.copyTo(out) }
-            }
-        }
-        if (f.name != name) throw Exception("ឈ្មោះឯកសារខុស: ${f.name} (ត្រូវជា $name)")
-        if (f.length() != n) throw Exception("ទំហំមិនត្រូវ: $name (${f.length()} ≠ $n)")
-        count++
-        report.append("• $name  ${n / 1024} KB\n")
-        say("កំពុងចម្លង  #$count\n$name")
+    /** រត់ពាក្យបញ្ជា shell តាម Shizuku */
+    private fun sh(cmd: String): Pair<Int, String> {
+        val m = Shizuku::class.java.getDeclaredMethod(
+            "newProcess",
+            Array<String>::class.java, Array<String>::class.java, String::class.java
+        )
+        m.isAccessible = true
+        val p = m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+        val out = p.inputStream.bufferedReader().readText()
+        val err = p.errorStream.bufferedReader().readText()
+        val code = p.waitFor()
+        return Pair(code, (out + err).trim())
     }
-
-    companion object { const val SRC = "com.mobile.legends" }
 }
