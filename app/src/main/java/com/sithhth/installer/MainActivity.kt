@@ -15,7 +15,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.documentfile.provider.DocumentFile
-import java.util.zip.ZipInputStream
 
 class MainActivity : Activity() {
     private lateinit var btn: TextView
@@ -170,33 +169,17 @@ class MainActivity : Activity() {
         Thread { install(dir) }.start()
     }
 
+    private var count = 0
+    private val report = StringBuilder()
+
     private fun install(dir: Uri) {
         try {
+            count = 0
+            report.clear()
             val root = DocumentFile.fromTreeUri(this, dir) ?: throw Exception("បើកថតមិនបាន")
-            var count = 0
-            ZipInputStream(assets.open("camera_1_5x.zip")).use { z ->
-                var e = z.nextEntry
-                while (e != null) {
-                    val parts = e.name.split("/").filter { it.isNotEmpty() && it != ".." && it != "." }
-                    var cur: DocumentFile = root
-                    for ((i, p) in parts.withIndex()) {
-                        val last = i == parts.size - 1
-                        if (last && !e.isDirectory) {
-                            cur.findFile(p)?.delete()
-                            val f = cur.createFile("application/octet-stream", p)
-                                ?: throw Exception("បង្កើតឯកសារមិនបាន: $p")
-                            contentResolver.openOutputStream(f.uri)!!.use { out -> z.copyTo(out) }
-                            count++
-                            say("កំពុងចម្លង  #$count\n$p")
-                        } else {
-                            cur = cur.findFile(p) ?: cur.createDirectory(p)
-                                ?: throw Exception("បង្កើតថតមិនបាន: $p")
-                        }
-                    }
-                    e = z.nextEntry
-                }
-            }
-            say("✅ ដំឡើងរួចរាល់ ($count ឯកសារ)\nបើក Mobile Legends ដើម្បីសាកល្បង")
+            if (assets.list(SRC).isNullOrEmpty()) throw Exception("រកមិនឃើញថត $SRC ក្នុងកម្មវិធី")
+            copyDir(SRC, root)   // ចម្លង com.mobile.legends ចូល Android/data
+            say("✅ ដំឡើងរួចរាល់ ($count ឯកសារ)\n${report}\nបិទហ្គេមឲ្យអស់ រួចបើកឡើងវិញ")
             setBtn("✔\nរួចរាល់", "#00E676", "#00B0FF", true)
         } catch (ex: Exception) {
             prefs.edit().remove("dir").apply()
@@ -207,4 +190,46 @@ class MainActivity : Activity() {
             runOnUiThread { progress.visibility = android.view.View.INVISIBLE }
         }
     }
+
+    private fun isFile(path: String): Boolean =
+        try { assets.open(path).close(); true } catch (e: java.io.IOException) { false }
+
+    private fun copyDir(assetPath: String, parent: DocumentFile) {
+        val name = assetPath.substringAfterLast('/')
+        val dest = parent.findFile(name) ?: parent.createDirectory(name)
+            ?: throw Exception("បង្កើតថតមិនបាន: $name")
+        for (child in assets.list(assetPath) ?: emptyArray()) {
+            val cp = "$assetPath/$child"
+            if (isFile(cp)) copyFile(cp, child, dest) else copyDir(cp, dest)
+        }
+    }
+
+    private fun copyFile(assetPath: String, name: String, dest: DocumentFile) {
+        val existing = dest.findFile(name)
+        var f: DocumentFile = existing
+            ?: dest.createFile("application/octet-stream", name)
+            ?: throw Exception("បង្កើតឯកសារមិនបាន: $name")
+        var n = 0L
+        try {
+            // "wt" = សរសេរជាន់ឯកសារចាស់ មិនបង្កើតឯកសារស្ទួន
+            assets.open(assetPath).use { input ->
+                contentResolver.openOutputStream(f.uri, "wt")!!.use { out -> n = input.copyTo(out) }
+            }
+        } catch (ex: Exception) {
+            if (existing == null) throw ex
+            existing.delete()
+            f = dest.createFile("application/octet-stream", name)
+                ?: throw Exception("បង្កើតឯកសារមិនបាន: $name")
+            assets.open(assetPath).use { input ->
+                contentResolver.openOutputStream(f.uri)!!.use { out -> n = input.copyTo(out) }
+            }
+        }
+        if (f.name != name) throw Exception("ឈ្មោះឯកសារខុស: ${f.name} (ត្រូវជា $name)")
+        if (f.length() != n) throw Exception("ទំហំមិនត្រូវ: $name (${f.length()} ≠ $n)")
+        count++
+        report.append("• $name  ${n / 1024} KB\n")
+        say("កំពុងចម្លង  #$count\n$name")
+    }
+
+    companion object { const val SRC = "com.mobile.legends" }
 }
