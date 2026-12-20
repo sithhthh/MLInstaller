@@ -33,3 +33,7 @@ jobs:
         with:
           name: ML-Installer-apk
           path: app/build/outputs/apk/debug/*.apk
+      # Tests never block the APK: they run after it has been uploaded.
+      - name: Unit tests
+        continue-on-error: true
+        run: gradle testDebugUnitTest --stacktrace

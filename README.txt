@@ -1,19 +1,23 @@
-ML Installer - Drone View
-=========================
+ML Installer v2.0
+=================
 
-រចនាសម្ព័ន្ធឯកសារម៉ូដ (ដាក់ក្នុង assets)៖
+Architecture (Clean Architecture + MVVM, manual DI)
+---------------------------------------------------
+core/     constants and small pure helpers
+domain/   business logic, no Android: models, ports (AssetSource, FileSink,
+          AccessChecker), InstallFilesUseCase, ProgressTracker
+data/     adapters: AndroidAssetSource, DirectFileSink, ShizukuFileSink,
+          ShizukuShell, ShizukuGateway, AndroidAccessChecker
+ui/       MainViewModel (state + events), MainScreen (Jetpack Compose,
+          stateless), Theme (design tokens)
+AppGraph  the only place that creates concrete classes
+MainActivity  thin shell: permissions and settings screens
+
+Tests: app/src/test  (JUnit4 + coroutines-test, run with: gradle testDebugUnitTest)
+
+Model files (put them here, do not forget):
   app/src/main/assets/com.mobile.legends/files/dragon2017/assets/Document/android/
       Document.unity3d
       _load_res.bytes
 
-Build៖
-  1. Push ទៅ GitHub (រួមទាំងថត .github)
-       cd ~/MLInstaller && git add -A && git commit -m "update" && git push
-  2. ផ្ទាំង Actions -> ទាញ artifact "ML-Installer-apk" -> ដំឡើង app-debug.apk
-
-ប្រើ៖
-  Android 11+ (រួមទាំង 13/14):
-    - ដំឡើង Shizuku ហើយ Start (Wireless debugging)
-    - បិទហ្គេមឲ្យអស់ -> បើកកម្មវិធី -> ចុច Drone View -> អនុញ្ញាត Shizuku
-  Android 10 ចុះក្រោម:
-    - ចុច Drone View -> អនុញ្ញាតសិទ្ធិឯកសារ
+Build: push to GitHub -> Actions -> artifact "ML-Installer-apk".

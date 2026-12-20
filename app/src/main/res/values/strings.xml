@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ML Installer</string>
+
+    <!-- Header -->
+    <string name="title">DRONE VIEW</string>
+    <string name="subtitle">Camera 1.5x  •  Mobile Legends</string>
+
+    <!-- Button labels -->
+    <string name="btn_drone_view">Drone View</string>
+    <string name="btn_idle">ចុចដើម្បីចាប់ផ្តើម</string>
+    <string name="btn_running">កំពុងដំឡើង...</string>
+    <string name="btn_done">រួចរាល់</string>
+    <string name="btn_retry">ព្យាយាមម្តងទៀត</string>
+
+    <!-- Status messages -->
+    <string name="status_idle">ត្រៀមខ្លួនរួចរាល់</string>
+    <string name="status_preparing">កំពុងរៀបចំ...</string>
+    <string name="status_copying">កំពុងចម្លង %1$s\n%2$d MB</string>
+    <string name="status_copying_pct">កំពុងចម្លង %1$s\n%2$d MB  (%3$d%%)</string>
+    <string name="status_success">✅ ដំឡើងរួចរាល់ (%1$d ឯកសារ) ក្នុង %2$s វិនាទី\n%3$s\nបិទហ្គេមឲ្យអស់ រួចបើកឡើងវិញ</string>
+    <string name="status_error">❌ កំហុស\n%1$s</string>
+    <string name="status_error_nothing">❌ រកមិនឃើញឯកសារសម្រាប់ដំឡើងក្នុងកម្មវិធី</string>
+    <string name="status_hint_shizuku">\n\nAndroid 11+ មិនអនុញ្ញាតចូល Android/data ដោយផ្ទាល់ទេ។ សូមដំឡើង និងបើក Shizuku ជាមុន រួចចុចម្តងទៀត។</string>
+    <string name="status_need_shizuku">🔑 សូមអនុញ្ញាត Shizuku ឲ្យកម្មវិធីនេះ</string>
+    <string name="status_need_storage">📂 សូមបើក «Allow access to all files» រួចត្រឡប់មកវិញ ហើយចុចម្តងទៀត</string>
+    <string name="status_shizuku_denied">❌ មិនបានអនុញ្ញាត Shizuku</string>
+    <string name="status_storage_denied">❌ មិនបានអនុញ្ញាតចូលប្រើឯកសារ</string>
+</resources>
